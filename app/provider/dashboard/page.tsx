@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { signOutAction } from "@/app/actions/auth";
 
 export default async function ProviderDashboard() {
-  let user = null;
+  let userId: string | null = null;
   let profile: { role?: string; display_name?: string } | null = null;
   let listings: Array<{ id: string; title: string; sport: string; price_minor: number; status: string }> = [];
   let application: { status?: string } | null = null;
@@ -13,20 +13,22 @@ export default async function ProviderDashboard() {
   try {
     const supabase = await createClient();
     const auth = await supabase.auth.getUser();
-    user = auth.data.user;
-    if (!user) redirect("/login");
-
-    const [profileResult, listingResult, applicationResult] = await Promise.all([
-      supabase.from("profiles").select("role,display_name").eq("id", user.id).maybeSingle(),
-      supabase.from("listings").select("id,title,sport,price_minor,status").eq("provider_id", user.id).order("created_at", { ascending: false }),
-      supabase.from("provider_applications").select("status").eq("user_id", user.id).maybeSingle(),
-    ]);
-    profile = profileResult.data;
-    listings = listingResult.data ?? [];
-    application = applicationResult.data;
+    userId = auth.data.user?.id ?? null;
+    if (userId) {
+      const [profileResult, listingResult, applicationResult] = await Promise.all([
+        supabase.from("profiles").select("role,display_name").eq("id", userId).maybeSingle(),
+        supabase.from("listings").select("id,title,sport,price_minor,status").eq("provider_id", userId).order("created_at", { ascending: false }),
+        supabase.from("provider_applications").select("status").eq("user_id", userId).maybeSingle(),
+      ]);
+      profile = profileResult.data;
+      listings = listingResult.data ?? [];
+      application = applicationResult.data;
+    }
   } catch {
     setupError = "Supabase is not configured yet. Add the project URL and anon key, then apply the database schema.";
   }
+
+  if (!setupError && !userId) redirect("/login");
 
   if (setupError) return <main className="workspace"><header className="workspace-top"><Link className="brand" href="/"><span className="brand-mark"><span>B</span></span><span>bet<span className="brand-accent">shelf</span></span></Link><Link className="back-link" href="/">View marketplace ↗</Link></header><div className="workspace-wrap"><h1 className="workspace-title">Provider workspace</h1><div className="notice-panel">{setupError}</div></div></main>;
 
