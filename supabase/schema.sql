@@ -24,6 +24,16 @@ create table public.provider_profiles (
   created_at timestamptz not null default now()
 );
 
+create table public.provider_applications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null unique references public.profiles(id) on delete cascade,
+  public_name text not null check (char_length(public_name) between 2 and 60),
+  bio text not null check (char_length(bio) between 20 and 800),
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
 create table public.listings (
   id uuid primary key default gen_random_uuid(),
   provider_id uuid not null references public.profiles(id) on delete restrict,
@@ -76,7 +86,7 @@ create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer set search_path = ''
-as $
+as $function$
 begin
   insert into public.profiles (id, display_name)
   values (
@@ -85,7 +95,7 @@ begin
   );
   return new;
 end;
-$;
+$function$;
 
 create trigger on_auth_user_created
   after insert on auth.users
@@ -98,12 +108,12 @@ language sql
 stable
 security definer
 set search_path = ''
-as $
-  select exists (
+as $function$
+select exists (
     select 1 from public.profiles
     where id = auth.uid() and role = 'provider'
   );
-$;
+$function$;
 
 create index listings_public_browse_idx on public.listings(status, sport, created_at desc);
 create index listings_provider_idx on public.listings(provider_id, created_at desc);
@@ -112,6 +122,7 @@ create index orders_provider_idx on public.orders(provider_id, created_at desc);
 
 alter table public.profiles enable row level security;
 alter table public.provider_profiles enable row level security;
+alter table public.provider_applications enable row level security;
 alter table public.listings enable row level security;
 alter table public.listing_secrets enable row level security;
 alter table public.orders enable row level security;
@@ -162,6 +173,13 @@ for select to authenticated using (id = auth.uid());
 -- Profile role is intentionally not client-editable. Update display fields
 -- through a server endpoint with an explicit column allow-list.
 grant select on public.profiles to authenticated;
+
+
+create policy "Members submit own provider application" on public.provider_applications
+for insert to authenticated with check (user_id = auth.uid());
+
+create policy "Members read own provider application" on public.provider_applications
+for select to authenticated using (user_id = auth.uid());
 
 create policy "Provider profile is public" on public.provider_profiles
 for select using (true);
