@@ -137,7 +137,7 @@ create policy "Providers read own listings" on public.listings
 for select to authenticated using (provider_id = auth.uid());
 
 create policy "Providers create own drafts" on public.listings
-for insert to authenticated with check (provider_id = auth.uid() and public.is_provider());
+for insert to authenticated with check (provider_id = auth.uid() and public.is_provider() and status = 'draft');
 
 create policy "Providers update own drafts" on public.listings
 for update to authenticated using (provider_id = auth.uid() and public.is_provider() and status in ('draft','rejected'))
@@ -184,8 +184,8 @@ for select to authenticated using (user_id = auth.uid());
 create policy "Provider profile is public" on public.provider_profiles
 for select using (true);
 
-create policy "Provider manages own profile" on public.provider_profiles
-for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+-- Provider profile creation and verification changes are performed only by
+-- trusted admin/server workflows, never by a client-side self-service update.
 
 -- No client-facing policy is granted for listing_secrets.
 -- Clients cannot create or change orders or payment states. Trusted server code
