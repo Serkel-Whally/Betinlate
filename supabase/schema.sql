@@ -71,6 +71,40 @@ create table public.reviews (
   created_at timestamptz not null default now()
 );
 
+-- Create a basic profile automatically when a user signs up.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = ''
+as $
+begin
+  insert into public.profiles (id, display_name)
+  values (
+    new.id,
+    coalesce(nullif(trim(new.raw_user_meta_data ->> 'display_name'), ''), 'New member')
+  );
+  return new;
+end;
+$;
+
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- RLS helper: role changes must be performed by trusted admin/server code.
+create or replace function public.is_provider()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'provider'
+  );
+$;
+
 create index listings_public_browse_idx on public.listings(status, sport, created_at desc);
 create index listings_provider_idx on public.listings(provider_id, created_at desc);
 create index orders_customer_idx on public.orders(customer_id, created_at desc);
@@ -92,17 +126,42 @@ create policy "Providers read own listings" on public.listings
 for select to authenticated using (provider_id = auth.uid());
 
 create policy "Providers create own drafts" on public.listings
-for insert to authenticated with check (provider_id = auth.uid());
+for insert to authenticated with check (provider_id = auth.uid() and public.is_provider());
 
 create policy "Providers update own drafts" on public.listings
-for update to authenticated using (provider_id = auth.uid() and status in ('draft','rejected'))
-with check (provider_id = auth.uid() and status in ('draft','rejected'));
+for update to authenticated using (provider_id = auth.uid() and public.is_provider() and status in ('draft','rejected'))
+with check (provider_id = auth.uid() and public.is_provider() and status in ('draft','rejected'));
+
+create policy "Providers read own provider profile" on public.provider_profiles
+for select to authenticated using (user_id = auth.uid());
+
+create policy "Customers read own orders" on public.orders
+for select to authenticated using (customer_id = auth.uid());
+
+create policy "Providers read orders for own listings" on public.orders
+for select to authenticated using (provider_id = auth.uid() and public.is_provider());
+
+create policy "Published reviews are public" on public.reviews
+for select using (true);
+
+create policy "Customers review fulfilled purchases" on public.reviews
+for insert to authenticated with check (
+  customer_id = auth.uid()
+  and exists (
+    select 1 from public.orders o
+    where o.id = order_id
+      and o.customer_id = auth.uid()
+      and o.provider_id = provider_id
+      and o.status = 'fulfilled'
+  )
+);
 
 create policy "Users read own profile" on public.profiles
 for select to authenticated using (id = auth.uid());
 
-create policy "Users update own profile" on public.profiles
-for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+-- Profile role is intentionally not client-editable. Update display fields
+-- through a server endpoint with an explicit column allow-list.
+grant select on public.profiles to authenticated;
 
 create policy "Provider profile is public" on public.provider_profiles
 for select using (true);
@@ -111,5 +170,7 @@ create policy "Provider manages own profile" on public.provider_profiles
 for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- No client-facing policy is granted for listing_secrets.
--- Payment confirmation, secret access, order fulfilment and review eligibility
--- must be implemented in trusted server-side functions after webhook verification.
+-- Clients cannot create or change orders or payment states. Trusted server code
+-- must verify provider webhooks, mark orders paid, and release the encrypted
+-- listing secret only to the purchaser after confirmed payment.
+-- Provider role assignment and profile role changes are admin/server-only.
