@@ -18,7 +18,7 @@ export async function createListingAction(_state: ListingState, formData: FormDa
   if (!Number.isInteger(selections) || selections < 1 || selections > 30) return { error: "Selections must be a whole number between 1 and 30." };
   if (!Number.isFinite(price) || price <= 0 || price > 100000) return { error: "Enter a valid price in GHS." };
   const odds = oddsRaw ? Number(oddsRaw) : null;
-  if (oddsRaw && (!Number.isFinite(odds) || odds <= 1 || odds > 100000)) return { error: "Enter valid combined odds greater than 1." };
+  if (oddsRaw && (odds === null || !Number.isFinite(odds) || odds <= 1 || odds > 100000)) return { error: "Enter valid combined odds greater than 1." };
 
   try {
     const supabase = await createClient();
